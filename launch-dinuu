@@ -1,0 +1,23 @@
+#!/bin/sh
+if [ "$#" -eq 0 ]; then
+    # Let GTK handle arbitrary activation IDs if they need GVariant escaping.
+    id=${DESKTOP_STARTUP_ID:-}
+    token=${XDG_ACTIVATION_TOKEN:-}
+    case "$id$token" in
+        *"'"*|*'\'*) ;;
+        *)
+            data="{}"
+            if [ -n "$id" ] && [ -n "$token" ]; then
+                data="{'desktop-startup-id': <'$id'>, 'activation-token': <'$token'>}"
+            elif [ -n "$id" ]; then
+                data="{'desktop-startup-id': <'$id'>}"
+            elif [ -n "$token" ]; then
+                data="{'activation-token': <'$token'>}"
+            fi
+            if /usr/bin/gdbus call --session --timeout 1 --dest local.dinuu.Files --object-path /local/dinuu/Files --method org.freedesktop.Application.Activate "$data" >/dev/null 2>&1; then
+                exit 0
+            fi ;;
+    esac
+    exec /usr/bin/python3 -I -c 'import sys;sys.path.insert(0,sys.argv.pop());import dinuu;dinuu.main()' "$HOME/.local/share/dinuu"
+fi
+exec /usr/bin/python3 -I "$HOME/.local/share/dinuu/dinuu.py" "$@"

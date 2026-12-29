@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/python3 -I "$HOME/.local/share/dinuu/dinuu.py" "$@"

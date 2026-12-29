@@ -1,0 +1,46 @@
+# Python, virtual environments and build output
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+
+# Private configuration, accounts and local notebook data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+*token*.json
+client_secret*.json
+preferences.json
+*.sqlite*
+*.db
+*.db-*
+.config/
+.local/
+.cache/
+cache/
+thumbnails/
+*.log
+*.tmp
+*.bak
+core
+core.*
+*.crash
+
+# Editors and desktop metadata
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db

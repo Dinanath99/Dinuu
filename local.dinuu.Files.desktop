@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Dinuu
+GenericName=File Manager
+Comment=Browse projects and media in a split workspace
+Exec=dinuu
+Icon=local.dinuu.Files
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=Files;Projects;Folders;Videos;Workspace;
+StartupNotify=true
