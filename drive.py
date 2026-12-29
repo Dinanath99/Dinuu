@@ -464,6 +464,8 @@ class PlayerProcess:
     def __init__(self,owner,row,muted):
         self.owner=owner
         self.file_id=row['id']
+        self.row=row
+        self.client=owner.client
         self.closing=False
         self.ready=False
         # Keep names, IDs, and account information out of the command line.
@@ -489,9 +491,18 @@ class PlayerProcess:
         if condition&GLib.IO_IN:
             msg=os.read(pipe.fileno(),128)
             if b'R' in msg:self.ready=True
+            # The player can request only the item it was opened with.
+            if (b'D' in msg and not self.closing and self.owner.player is self
+                    and self.owner.client is self.client):
+                self.owner.quick_download([self.row],self.download_result)
             if msg:return True
         self.reader=0
         return False
+
+    def download_result(self,ok):
+        if not self.closing and self.proc.poll() is None:
+            try:self.proc.stdin.write(b'S' if ok else b'E')
+            except OSError:pass
 
     def present(self):
         if not self.closing and self.proc.poll() is None:
@@ -523,6 +534,12 @@ class PlayerProcess:
         if code:
             print(f'Dinuu video player exit {code}, closing={self.closing}',file=sys.stderr,flush=True)
         return False
+
+def media_item(row):
+    mime=row['mimeType']
+    return mime.startswith(('image/','video/')) or (
+        mime=='application/octet-stream' and Path(row['name']).suffix.lower() in
+        ('.jpg','.jpeg','.png','.webp','.gif','.bmp','.tif','.tiff','.mp4','.webm','.mov','.mkv'))
 
 def readable(row):
     mt=row['mimeType']
@@ -563,43 +580,32 @@ class DriveWindow(Gtk.ApplicationWindow):
         self.drag_key='dinuu-drive-'+uuid4().hex
         self.drag_rows=[]
         self.buttons={}
-        self.page=app.pad(app.box(True,6),10)
-        self.set_child(self.page)
-        top=app.box(gap=6);self.page.append(top)
-        top.append(app.icon('folder-remote',26))
-        top.append(app.label('Google Drive','accent'))
-        self.identity=app.label('','muted',True);top.append(self.identity)
-        self.quota=app.label('','muted');top.append(self.quota)
-        self.switcher=Gtk.DropDown.new_from_strings([])
-        self.switcher.connect('notify::selected',self.switch)
-        self.switcher.set_visible(False);top.append(self.switcher)
-        self.tab_buttons={};self.users=[];self.setting_model=False;self.search_hit=None
-        self.after_listing=None
-        self.snapshots=OrderedDict()
-        self.tab_bar=app.box(gap=4)
-        self.tab_scroll=Gtk.ScrolledWindow(hexpand=True,min_content_height=44,
-            vscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.tab_scroll.set_child(self.tab_bar);self.page.append(self.tab_scroll)
-        self.tab_scroll.get_hadjustment().connect('changed',self.reveal_tab)
-        top.append(app.button('Search all',lambda:self.overview(True),'system-search','flat'))
-        top.append(app.button('Storage',self.overview,'drive-harddisk','flat'))
-        top.append(app.tool('document-edit','Customize active account',self.customize))
-        if hasattr(host,'theme_button'):
-            self.theme_btn=host.theme_button();top.append(self.theme_btn)
-        top.append(app.button('Accounts',self.settings,'preferences-system','flat'))
-        main=app.box(gap=14);main.set_vexpand(True);self.page.append(main)
-        side=app.box(True,5);main.append(side)
-        self.nav={}
-        for name,sym in zip(VIEWS,['folder','folder-publicshare','starred','document-open-recent','user-trash']):
-            btn=app.button(name,lambda v=name:self.navigate(v),sym,'place')
-            self.nav[name]=btn;side.append(btn)
-        self.usage=Gtk.ProgressBar();side.append(self.usage)
-        side.append(app.label('Cloud storage','muted'))
-        body=app.box(True,5);body.set_hexpand(True);main.append(body)
-        loc=app.box(gap=5);body.append(loc)
-        self.back_btn=app.tool('go-previous','Back',self.back);loc.append(self.back_btn)
-        self.next_btn=app.tool('go-next','Forward   Alt+Right',self.forward);loc.append(self.next_btn)
-        self.title_line=app.label('My Drive','',True);loc.append(self.title_line)
+        # Keep the navigation buttons fixed as paths and search text change.
+        header=Gtk.HeaderBar()
+        self.set_titlebar(header)
+        header.pack_start(app.icon('folder-remote',21))
+        self.brand=app.label('Google Drive','accent')
+        header.pack_start(self.brand)
+        self.back_btn=app.tool('go-previous','Back   Alt+Left',self.back)
+        self.next_btn=app.tool('go-next','Forward   Alt+Right',self.forward)
+        for btn in (self.back_btn,self.next_btn,app.tool('view-refresh','Refresh   F5',self.refresh)):
+            header.pack_start(btn)
+        self.location=Gtk.Stack(hexpand=True)
+        self.location.add_css_class('pathbar')
+        self.title_line=app.label('My Drive','',True)
+        self.title_line.set_margin_start(10)
+        self.title_line.set_margin_end(10)
+        self.title_line.set_ellipsize(Pango.EllipsizeMode.START)
+        self.title_line.connect('notify::label',lambda w,_:w.set_tooltip_text(w.get_text()))
+        self.location.add_named(self.title_line,'path')
+        self.search=Gtk.SearchEntry(placeholder_text='Search this folder')
+        self.search.connect('changed',self.filter_changed)
+        self.search.connect('activate',self.open_match)
+        self.location.add_named(self.search,'search')
+        header.set_title_widget(self.location)
+        loc=app.box(gap=2)
+        header.pack_end(loc)
+        loc.append(app.tool('system-search','Search this folder   Ctrl+F',self.toggle_search))
         self.sort_modes=(0,1,5,2,3,4)  # Drive order already uses saved ID 4.
         self.sort=Gtk.DropDown.new_from_strings(['Modified','Name A–Z','Name Z–A','Size','Type','Drive order'])
         self.sort.set_selected(self.sort_position(self.view))
@@ -608,14 +614,65 @@ class DriveWindow(Gtk.ApplicationWindow):
         loc.append(self.toggle_btn)
         self.zoom_label=app.label('','muted');self.zoom_label.set_tooltip_text('Ctrl + scroll · Ctrl + 0 resets')
         loc.append(self.zoom_label)
-        loc.append(app.tool('view-refresh','Refresh   F5',self.refresh))
-        self.search=Gtk.SearchEntry(placeholder_text='Search this folder')
-        self.search.connect('changed',self.filter_changed)
-        self.search.connect('activate',self.open_match)
-        body.append(self.search)
-        bar=app.box(gap=5);body.append(bar)
+        if hasattr(host,'theme_button'):
+            self.theme_btn=host.theme_button()
+            loc.append(self.theme_btn)
+
+        self.page=app.pad(app.box(True,3),4)
+        self.set_child(self.page)
+        bar=app.box(gap=3)
+        bar.add_css_class('toolbar')
+        self.page.append(bar)
+        self.switcher=Gtk.DropDown.new_from_strings([])
+        self.switcher.connect('notify::selected',self.switch)
+        self.tab_buttons={};self.users=[];self.setting_model=False;self.search_hit=None
+        self.after_listing=None
+        self.snapshots=OrderedDict()
+        self.tab_bar=app.box(gap=3)
+        self.tab_scroll=Gtk.ScrolledWindow(hexpand=True,min_content_height=32,
+            vscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.tab_scroll.set_child(self.tab_bar)
+        bar.append(self.tab_scroll)
+        self.tab_scroll.get_hadjustment().connect('changed',self.reveal_tab)
+        bar.append(app.tool('document-edit','Customize active account',self.customize))
+
+        main=app.box(gap=8)
+        main.set_vexpand(True)
+        self.page.append(main)
+        side=app.box(True,3)
+        side.add_css_class('side')
+        main.append(side)
+        self.nav={}
+        for name,sym in zip(VIEWS,['folder','folder-publicshare','starred','document-open-recent','user-trash']):
+            btn=app.button(name,lambda v=name:self.navigate(v),sym,'place')
+            self.nav[name]=btn
+            side.append(btn)
+        side.append(Gtk.Separator())
+        side.append(app.button('Search all',lambda:self.overview(True),'system-search','place'))
+        side.append(app.button('Accounts',self.settings,'preferences-system','place'))
+        side.append(app.button('Storage',self.overview,'drive-harddisk','place'))
+        self.identity=app.label('','muted')
+        self.quota=app.label('','muted')
+        self.usage=Gtk.ProgressBar()
+        for widget in (self.identity,self.usage,self.quota):
+            widget.set_margin_start(9)
+            widget.set_margin_end(9)
+            if isinstance(widget,Gtk.Label):
+                widget.set_width_chars(19)
+                widget.set_max_width_chars(19)
+                widget.connect('notify::label',lambda w,_:w.set_tooltip_text(w.get_text()))
+            side.append(widget)
+        body=app.box(True,3)
+        body.set_hexpand(True)
+        main.append(body)
+        self.action_labels=[]
         def action(parent,name,fn,sym,style='flat'):
-            b=app.button(name,fn,sym,style);parent.append(b);self.buttons[name]=b
+            b=app.button(name,fn,sym,style)
+            b.set_tooltip_text(name)
+            b.update_property([Gtk.AccessibleProperty.LABEL],[name])
+            self.action_labels.append((b.get_child().get_last_child(),parent is bar))
+            parent.append(b)
+            self.buttons[name]=b
         action(bar,'Upload files',lambda:self.choose(False),'document-send','primary')
         action(bar,'Upload folder',lambda:self.choose(True),'folder-open')
         action(bar,'New folder',lambda:self.name_dialog(None),'folder-new')
@@ -643,10 +700,10 @@ class DriveWindow(Gtk.ApplicationWindow):
         mark.append(self.empty_icon);mark.append(self.empty);overlay.add_overlay(mark)
         drop=Gtk.DropTarget.new(Gdk.FileList,Gdk.DragAction.COPY)
         drop.connect('drop',self.drop);sc.add_controller(drop)
-        actions=app.box(gap=5);body.append(actions)
-        actions.add_css_class('toolbar');bar.add_css_class('toolbar')
-        self.count=app.label('','muted',True);bar.append(self.count)
-        action(actions,'Download',self.download_dialog,'folder-download')
+        actions=app.box(gap=2);body.append(actions)
+        actions.add_css_class('toolbar')
+        self.count=app.label('','muted',True);actions.append(self.count)
+        action(actions,'Download',self.download_selected,'folder-download')
         action(actions,'Copy',self.copy,'edit-copy')
         action(actions,'Rename',self.rename,'document-edit')
         action(actions,'Star',self.star,'starred')
@@ -656,7 +713,7 @@ class DriveWindow(Gtk.ApplicationWindow):
         action(actions,'Play',lambda:self.play_video(self.selected()[0]),'media-playback-start','primary')
         action(actions,'Preview',lambda:self.preview(self.selected()[0]),'document-print-preview','primary')
         action(actions,'Open online',self.web,'web-browser')
-        foot=app.box(gap=8);self.page.append(foot)
+        self.foot=foot=app.box(gap=6);self.page.append(foot)
         self.spinner=Gtk.Spinner();foot.append(self.spinner)
         self.status=app.label('','muted',True);foot.append(self.status)
         self.pause_btn=Gtk.Button(label='Pause')
@@ -669,7 +726,35 @@ class DriveWindow(Gtk.ApplicationWindow):
         self.connect('close-request',self.closing)
         self.timer=GLib.timeout_add_seconds(30,self.poll)
         self.sweep_timer=GLib.timeout_add_seconds(48*3600,self.expire_previews)
+        self.connect('map',self.watch_layout)
         self.discover()
+
+    def watch_layout(self,*_):
+        if not hasattr(self,'layout_handler'):
+            self.layout_handler=self.get_surface().connect('layout',self.layout_controls)
+        self.layout_controls()
+
+    def layout_controls(self,*_):
+        width=self.get_width()
+        self.brand.set_visible(width>=900)
+        self.zoom_label.set_visible(width>=1000)
+        for label,upload in self.action_labels:
+            label.set_visible(width>=(960 if upload else 1120))
+
+    def show_search(self):
+        self.location.set_visible_child_name('search')
+        self.search.grab_focus()
+
+    def close_search(self):
+        self.search.set_text('')
+        self.location.set_visible_child_name('path')
+
+    def toggle_search(self):
+        if self.location.get_visible_child()==self.search:
+            self.close_search()
+            self.list.grab_focus()
+        else:
+            self.show_search()
 
     def style_empty(self,label,*_):
         text=label.get_text()
@@ -808,7 +893,9 @@ class DriveWindow(Gtk.ApplicationWindow):
                 add('Play video' if movie else 'Open','media-playback-start' if movie else 'document-open',lambda:self.open_row(rows[0]))
                 add('Copy link','edit-copy',lambda:self.get_clipboard().set(self.link(rows[0])))
                 if self.buttons['Rename'].get_sensitive():add('Rename…','document-edit',self.rename)
-            add('Download…','folder-download',self.download_dialog)
+            if all(map(media_item,rows)):
+                add('Download','folder-download',self.download_selected)
+            add('Download to…','folder-download',self.download_dialog)
             add('Copy','edit-copy',self.copy)
             add('Unstar' if all(r.get('starred') for r in rows) else 'Star','starred',self.star)
             if self.buttons['Trash'].get_sensitive():add('Move to Drive Trash…','user-trash',self.trash)
@@ -1005,18 +1092,21 @@ class DriveWindow(Gtk.ApplicationWindow):
 
     def say(self,msg):
         self.status.set_text(msg);self.status.set_tooltip_text(msg)
+        self.foot.set_visible(bool(msg) or self.busy)
 
-    def work(self,fn,done,msg,transfer=False):
+    def work(self,fn,done,msg,transfer=False,on_error=None):
         if self.busy:return
         self.resume.set();self.pause_btn.set_label('Pause')
         self.busy=True;self.writing=transfer;self.cancelled=False
-        self.say(msg);self.controls()
+        if msg:self.say(msg)
+        self.controls()
         def finish(value,error):
             self.busy=self.writing=False
             if self.closed:return
             self.controls()
             if error:
                 self.say(error+' · Refresh to check completed items.' if transfer else error)
+                if on_error:on_error()
                 if not self.rows:self.empty.set_text('Could not load · Refresh to retry')
             else:done(value)
         self.app.async_task(fn,finish)
@@ -1271,7 +1361,7 @@ class DriveWindow(Gtk.ApplicationWindow):
         self.resetting=True
         self.sort.set_selected(self.sort_position(view))
         self.title_line.set_text('  /  '.join([view]+[r['name'] for r in self.trail]))
-        self.search.set_text('')
+        self.close_search()
         self.selection.unselect_all()
         self.resetting=False
         if switching:
@@ -1281,14 +1371,14 @@ class DriveWindow(Gtk.ApplicationWindow):
                 self.quota.set_text(quota_text);self.usage.set_fraction(usage)
                 self.render()
                 self.sc.get_vadjustment().set_value(0)
-                self.say('Recent folder listing · F5 to refresh')
+                self.say('')
                 return
         self.rows=[];self.render()
         self.sc.get_vadjustment().set_value(0)
         self.empty.set_text('Loading…')
         self.refresh()
 
-    def refresh(self,message=''):
+    def refresh(self,message='',*,quiet=False):
         if self.busy:return
         if not self.client:self.discover();return
         if message:self.parents.clear();self.forward_stack.clear()
@@ -1326,13 +1416,13 @@ class DriveWindow(Gtk.ApplicationWindow):
                 self.snapshots[client.account]=(parent,self.last_listing,self.rows,
                     self.quota.get_text(),self.usage.get_fraction(),self.last_quota)
                 while len(self.snapshots)>8:self.snapshots.popitem(last=False)
-            self.say(message or f'{len(self.rows)} items · Ctrl + scroll to zoom')
+            self.say(message)
             if hit:
                 self.preview(hit)
             elif self.pending_upload:
                 paths,self.pending_upload=self.pending_upload,None
                 self.offer_upload(paths)
-        self.work(read,done,'Refreshing Google Drive…')
+        self.work(read,done,'' if quiet else 'Refreshing Google Drive…')
 
     def expire_previews(self):
         self.snapshots.clear()
@@ -1348,7 +1438,7 @@ class DriveWindow(Gtk.ApplicationWindow):
             # Check the active idle folder, not the whole account. Large listings
             # are paged and should not keep the file browser busy.
             if len(self.rows)<=400 or time.monotonic()-self.last_listing>=85:
-                self.refresh()
+                self.refresh(quiet=True)
         return True
 
     def resort(self,*_):
@@ -1415,8 +1505,9 @@ class DriveWindow(Gtk.ApplicationWindow):
             self.trail=self.trail[:-1];self.remember()
             self.title_line.set_text('  /  '.join([self.view]+[r['name'] for r in self.trail]))
             self.resetting=True;self.search.set_text(prev[3]);self.resetting=False
+            self.location.set_visible_child_name('search' if prev[3] else 'path')
             self.rows=prev[2];self.render(child['id'])
-            self.say('Back to folder · F5 to refresh')
+            self.say('')
         else:
             self.restore_id=child['id']
             self.navigate(self.view,self.trail[:-1],returning=True)
@@ -1546,6 +1637,8 @@ class DriveWindow(Gtk.ApplicationWindow):
             cancel('click')
             if dialog.is_fullscreen():dialog.unfullscreen()
             else:dialog.fullscreen()
+        self.download_button=self.app.button('Download',self.request_download,'folder-download','primary')
+        bar.append(self.download_button)
         bar.append(self.app.tool('document-properties','Properties   Alt+Enter',lambda:self.properties(row,dialog)))
         full=self.app.tool('view-fullscreen','Fullscreen   F / F11',fullscreen)
         bar.append(full);bar.append(self.app.tool('window-close','Close   Esc',dialog.close))
@@ -1799,6 +1892,23 @@ class DriveWindow(Gtk.ApplicationWindow):
         if folders:dlg.select_multiple_folders(self,None,picked)
         else:dlg.open_multiple(self,None,picked)
 
+    def download_selected(self):
+        rows=self.selected()
+        if rows and all(map(media_item,rows)):
+            return self.quick_download(rows)
+        if rows:self.download_dialog(rows)
+
+    def quick_download(self,rows,finished=None):
+        if not rows or not self.client or self.closed or self.busy:
+            if not self.closed:self.say('Wait for the current request, then retry.')
+            if finished:finished(False)
+            return
+        if any(not media_item(r) or not r.get('capabilities',{}).get('canDownload',True) for r in rows):
+            self.say('Download unavailable or restricted by the owner.')
+            if finished:finished(False)
+            return
+        self.download(self.client,rows,Path.home()/'Downloads',quick=True,finished=finished)
+
     def download_dialog(self,rows=None):
         rows=rows or self.selected()
         dlg=Gtk.FileDialog(title='Download to local folder',modal=True)
@@ -1808,19 +1918,27 @@ class DriveWindow(Gtk.ApplicationWindow):
             if target:self.download(self.client,rows,Path(target))
         dlg.select_folder(self,None,picked)
 
-    def download(self,client,rows,target):
+    def download(self,client,rows,target,*,quick=False,finished=None):
         if self.busy:self.say('Wait for the current request.');return False
         if not rows or not isinstance(target,Path) or self.app.phone_label(target):return False
         def run():
+            if quick and not target.exists():
+                target.mkdir(mode=0o700,exist_ok=True)
             if not self.app.mounted(target) or not target.is_dir() or target.resolve()!=target:
                 raise ValueError('Choose an available local folder.')
-            for row in rows:client.download(row,target,self.report)
+            for row in rows:
+                if quick:
+                    # Keep the Drive metadata unchanged when a local name is taken.
+                    name=self.app.unique_name(target/safe_name(row['name'])).name
+                    row=dict(row,name=name)
+                client.download(row,target,self.report)
         def done(_):
             for tab in self.host.tabs:
                 for pane in tab:
                     if pane.place==target:pane.load()
             self.say('Download complete · '+str(target));self.host.tell('Drive download complete')
-        self.work(run,done,'Downloading…',True)
+            if finished:finished(True)
+        self.work(run,done,'Downloading…',True,on_error=lambda:finished(False) if finished else None)
         return True
 
     def key(self,controller,key,code,mods):
@@ -1834,9 +1952,9 @@ class DriveWindow(Gtk.ApplicationWindow):
             if self.grid!=(k==Gdk.KEY_1):self.swap_view()
             return True
         if ctrl and mods&Gdk.ModifierType.SHIFT_MASK and k==Gdk.KEY_f:self.overview(True);return True
-        if ctrl and k==Gdk.KEY_f:self.search.grab_focus();return True
+        if ctrl and k==Gdk.KEY_f:self.show_search();return True
         if k==Gdk.KEY_Escape:
-            self.search.set_text('');self.selection.unselect_all();self.list.grab_focus();return True
+            self.close_search();self.selection.unselect_all();self.list.grab_focus();return True
         if self.busy:return False
         if ctrl and k in (Gdk.KEY_Tab,Gdk.KEY_ISO_Left_Tab) and self.users:
             step=-1 if mods&Gdk.ModifierType.SHIFT_MASK else 1
@@ -1850,7 +1968,7 @@ class DriveWindow(Gtk.ApplicationWindow):
         if isinstance(self.get_focus(),(Gtk.Text,Gtk.Entry,Gtk.TextView)):return False
         ch=Gdk.keyval_to_unicode(key)
         if not (ctrl or alt or mods&Gdk.ModifierType.SUPER_MASK) and ch and chr(ch).isprintable() and not chr(ch).isspace():
-            self.search.grab_focus();self.search.set_text(chr(ch));self.search.set_position(-1);return True
+            self.show_search();self.search.set_text(chr(ch));self.search.set_position(-1);return True
         if k==Gdk.KEY_space and not ctrl and self.view!='Trash' and len(self.selected())==1 and readable(self.selected()[0]):
             self.preview(self.selected()[0]);return True
         if ctrl and k==Gdk.KEY_c:self.copy()
@@ -1875,6 +1993,8 @@ class DriveWindow(Gtk.ApplicationWindow):
         self.snapshots.clear()
         self.cache.clear();self.retry.clear()
         if self.client:self.client.session.close()
+        if hasattr(self,'layout_handler') and self.get_surface():
+            self.get_surface().disconnect(self.layout_handler)
         self.host.drive_window=None;self.host.drive_clip=None
         self.host.clip_status();self.host.preview()
         return False
@@ -1895,12 +2015,23 @@ class PlayerHost:
     def say(self,message):
         print('Dinuu: unable to open video stream',file=sys.stderr)
 
+    def request_download(self):
+        self.download_button.set_sensitive(False)
+        self.download_button.get_child().get_last_child().set_text('Downloading…')
+        try:os.write(1,b'D')
+        except OSError:self.download_button.get_child().get_last_child().set_text('Drive unavailable')
+
     def command(self,fd,condition):
         if not self.player:return False
-        if condition&(GLib.IO_HUP|GLib.IO_ERR) or not os.read(fd,128):
+        command=os.read(fd,128) if condition&GLib.IO_IN else b""
+        if not command:
             self.player.close()
             return False
-        self.player.present()
+        if b'P' in command:self.player.present()
+        if b'S' in command or b'E' in command:
+            self.download_button.set_sensitive(True)
+            self.download_button.get_child().get_last_child().set_text(
+                'Saved to Downloads' if b'S' in command else 'Retry download')
         return True
 
 def player_main():

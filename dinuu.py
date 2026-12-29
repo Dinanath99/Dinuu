@@ -3229,7 +3229,7 @@ class Dinuu(Gtk.ApplicationWindow):
         w=Dinuu(self.get_application(),place or self.pane.place);w.present()
         return w
     def about(self):
-        dialog=Gtk.AboutDialog(transient_for=self,modal=True,program_name='Dinuu',version='1.18.0',logo_icon_name=APPID,
+        dialog=Gtk.AboutDialog(transient_for=self,modal=True,program_name='Dinuu',version='1.18.1',logo_icon_name=APPID,
                                comments='Your independent GTK file manager for Ubuntu.')
         dialog.present()
     def shortcuts(self):

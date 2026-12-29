@@ -136,7 +136,7 @@ class Viewer(Gtk.Window):
         self.status=ui.label('Loading preview…','muted',True);footer.append(self.status)
         if row is not None:
             footer.append(ui.tool('document-properties','Properties',lambda:host.properties(row,self)))
-            self.download_button=ui.button('Download…',self.download,'folder-download','primary')
+            self.download_button=ui.button('Download…' if pdf else 'Download',self.download,'folder-download','primary')
             footer.append(self.download_button)
         else:footer.append(ui.button('Open externally',lambda:(self.close(),host.external(path)),'document-open','flat'))
         keys=Gtk.EventControllerKey();keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -334,8 +334,18 @@ class Viewer(Gtk.Window):
         else:return False
         return True
     def download(self):
-        self.close()
-        self.host.download_dialog([self.row])
+        if self.pdf:
+            self.close()
+            self.host.download_dialog([self.row])
+            return
+        if self.account is not self.host.client:return
+        self.download_button.set_sensitive(False)
+        self.status.set_text('Downloading…')
+        def finished(ok):
+            if self.cancel.is_set():return
+            self.download_button.set_sensitive(True)
+            self.status.set_text('Saved to Downloads' if ok else 'Could not download · Check Drive status')
+        self.host.quick_download([self.row],finished)
     def dispose_preview(self,*_):
         self.cancel.set()
         if self.switch_handler:self.host.switcher.disconnect(self.switch_handler);self.switch_handler=None

@@ -6,9 +6,9 @@
 
 ![Dinuu showing three Google Drive tabs, quota, starred files and upload controls](docs/screenshots/drive-tabs.png)
 
-Dinuu brings local folders and cloud accounts into a native GTK desktop application. Browse project files offline, copy a folder to another Drive account, then save a note about the next task. Built by [Dinanath](https://github.com/Dinanath99) · v1.18.0
+Dinuu brings local folders and cloud accounts into a native GTK desktop application. Browse project files offline, copy a folder to another Drive account, then save a note about the next task. Built by [Dinanath](https://github.com/Dinanath99) · v1.18.1
 
-*Screenshots show Dinuu running with sample files and notes. Drive accounts, quotas and listings are simulated for this gallery.*
+*Screenshots show Dinuu running with sample files and notes from version 1.18.0. Drive accounts, quotas and listings are simulated for this gallery.*
 
 ## Install on Ubuntu 24.04
 
@@ -65,6 +65,10 @@ The update replaces application modules, the icon and the launcher. The checkout
 </details>
 
 ## Google Drive
+
+**New in 1.18.1** — Account tabs and upload controls share a compact toolbar. Type to filter a folder or press **Ctrl + F**. Press **Esc** to return to the folder path.
+
+Select images or videos and click **Download** to save them directly to `~/Downloads`. The same action is available in the image preview and video player. Existing files keep their names and new copies receive a numbered suffix. To choose a different destination, right-click and select **Download to…**.
 
 1. Install the GNOME account service if missing with `sudo apt install gnome-online-accounts gnome-control-center`.
 2. Open **Settings → Online Accounts → Google**, sign in through Google and enable **Files**. Repeat for each account.
