@@ -1,55 +1,117 @@
-<p align="center"><img src="dinuu.svg" width="82" alt="Dinuu logo"></p>
+<p align="center"><img src="dinuu.svg" width="76" alt="Dinuu logo"></p>
+<h1 align="center">Dinuu</h1>
+<p align="center">A Linux file manager for local projects, Google Drive and Android devices.</p>
+<p align="center"><strong>Python · GTK 4 · SQLite · Ubuntu 24.04</strong></p>
+<p align="center"><a href="#install-on-ubuntu-2404">Install</a> · <a href="#google-drive">Google Drive</a> · <a href="#notebook">Notebook</a> · <a href="#keyboard-shortcuts">Shortcuts</a> · <a href="Performance.md">Benchmarks</a></p>
 
-# Dinuu
+![Dinuu showing three Google Drive tabs, quota, starred files and upload controls](docs/screenshots/drive-tabs.png)
 
-**A native Linux file manager with a built-in notebook, Google Drive access and wireless Android browsing.**
+Dinuu brings local folders and cloud accounts into a native GTK desktop application. Browse project files offline, copy a folder to another Drive account, then save a note about the next task. Built by [Dinanath](https://github.com/Dinanath99) · v1.18.0
 
-Built by [Dinanath](https://github.com/Dinanath99) with Python, GTK 4 and SQLite. Developed on Ubuntu 24.04 · Application version 1.18.0
+*Screenshots show Dinuu running with sample files and notes. Drive accounts, quotas and listings are simulated for this gallery.*
 
-![Dinuu in dark mode showing a project folder, breadcrumb navigation, pinned folders and the preview panel](docs/screenshots/browser.png)
+## Install on Ubuntu 24.04
 
-## A project workflow
+Use Terminal in a GNOME desktop session. These instructions target a new computer. Only the system package commands need administrator access.
 
-Open a project, press **F3** for a second pane and drag files between folders. Type to filter the current folder, use **F4** to inspect a file, then press **Ctrl + Shift + J** to record the next step in Notebook. Local browsing and notes work offline.
-
-| Area | What you can do |
-| --- | --- |
-| Files | Browse in tabs, switch between grid and list, pin folders, zoom with Ctrl + scroll and extract ZIP files. |
-| Storage | Find large files, review duplicate candidates and restore items from Trash. |
-| Google Drive | Switch accounts, search across Drives, copy between accounts and preview images, PDFs and videos. |
-| Android | Pair a phone over the local network, browse shared folders and transfer files through KDE Connect. |
-| Notebook | Write daily and weekly notes, track goals and schedule task reminders. |
-
-## Notebook
-
-![Dinuu Notebook with a sample daily note, weekly goals and searchable daily archive](docs/screenshots/notebook.png)
-
-The screenshots show the running GTK application in an isolated desktop session with sample files and notes.
-
-## Run on Ubuntu 24.04
-
-From the repository root in a graphical desktop session, install the Python bindings and desktop libraries with the Ubuntu package manager.
+**1. Install the desktop dependencies**
 
 ```bash
 sudo apt update
-sudo apt install python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-4.0 \
-  gir1.2-gnomedesktop-4.0 python3-pil python3-requests poppler-utils
-/usr/bin/python3 -I dinuu.py "$HOME/Documents"
+sudo apt install git python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-4.0 \
+  gir1.2-gnomedesktop-4.0 python3-pil python3-requests poppler-utils \
+  desktop-file-utils libgtk-4-media-gstreamer gstreamer1.0-plugins-good
 ```
 
-Omit the folder argument to start in Workspace. Use **Ctrl + L** to enter a path. The Projects shortcut points to `~/Projects`. Create that directory if you want to use the shortcut. Running from source leaves the system default file manager unchanged.
+**2. Get the source and install for your user**
 
-### Optional integrations
+```bash
+mkdir -p "$HOME/Projects"
+cd "$HOME/Projects"
+git clone https://github.com/Dinanath99/Dinuu.git
+cd Dinuu
+sh install.sh
+```
 
-| Feature | Setup |
+**3. Launch and check**
+
+Press **Super**, search for **Dinuu** and open it. Alternatively, run the following command to start in your projects folder.
+
+```bash
+"$HOME/.local/bin/dinuu" "$HOME/Projects"
+```
+
+Open a folder, type part of a filename and press **Esc** to clear the filter. Press **F3** to switch to split view. The launcher persists across restarts and Ubuntu Files stays the default file manager.
+
+<details>
+<summary>Try it before installing, or update an existing installation</summary>
+
+Run from the checkout after installing the dependencies. Close any running Dinuu session first.
+
+```bash
+/usr/bin/python3 -I dinuu.py "$HOME/Projects"
+```
+
+For an update, finish transfers and close Dinuu and Notebook. Back up any custom application code first. The installer refuses to overwrite existing files unless you explicitly request an update.
+
+```bash
+cd "$HOME/Projects/Dinuu"
+git pull --ff-only
+sh install.sh --update
+```
+
+The update replaces application modules, the icon and the launcher. The checkout and installed app share preferences and notebook data. Keep the checkout in place if you scheduled reminders while running from source.
+
+</details>
+
+## Google Drive
+
+1. Install the GNOME account service if missing with `sudo apt install gnome-online-accounts gnome-control-center`.
+2. Open **Settings → Online Accounts → Google**, sign in through Google and enable **Files**. Repeat for each account.
+3. In Dinuu, select **Google Drive** in the sidebar. Use **Accounts** to revisit system settings. Reopen the Drive window after adding accounts.
+4. Select an account tab to browse **My Drive**, **Shared with me**, **Starred**, **Recent** or **Trash**. **Search all** looks across accounts and **Storage** shows combined usage.
+
+### Copy a link or transfer a folder
+
+![Drive context menu showing Copy link, Download, Rename and Properties](docs/screenshots/copy-link.png)
+
+- **Copy a link** — Right-click one item and select **Copy link**. Paste with **Ctrl + V**. The recipient still needs access. Manage sharing permissions in [Google Drive](https://drive.google.com/).
+- **Upload** — Choose **Upload files** or **Upload folder** in the destination account. Start with a small test file and check the result in Drive.
+- **Copy between accounts** — Drag selected items onto another account tab. Check the destination before confirming. Originals stay in place. Google documents may be converted to Office formats or PDF. Sharing permissions and revision history do not transfer.
+
+Dinuu uses GNOME Online Accounts for authentication. Sign in again on each new computer. Keep credentials outside the repository.
+
+## Local workspace
+
+![Project folder in grid view with breadcrumbs, pinned locations and a selected file](docs/screenshots/browser.png)
+
+Pin active folders, open two panes to move files, or use **Large files** and **Duplicates** to review storage. Toggle previews with **F4** and adjust grid size with **Ctrl + scroll**.
+
+| Optional feature | Setup |
 | --- | --- |
-| Google Drive | Add a Google account in GNOME Settings → Online Accounts and enable Files. Open Google Drive in Dinuu. Authentication uses the desktop account service. |
-| Android | Install `kdeconnect` and `sshfs`. Pair the devices on a trusted LAN, grant filesystem access in the phone app and choose a device under Phone 1 or Phone 2. |
-| Video | Install `libgtk-4-media-gstreamer` and the GStreamer plugins needed for your codecs. |
-| Archives | Install `file-roller` for compression and additional formats. |
-| Reminders | Use a systemd user session with `libnotify-bin` and `pulseaudio-utils`. Keep the checkout at a stable path after scheduling alarms. |
+| Wireless Android access | Install `kdeconnect sshfs` via apt. Pair the desktop and phone on a trusted network, allow filesystem access in KDE Connect and select **Phone 1** or **Phone 2**. Phone deletions can be permanent. |
+| Archives | Install `file-roller` for compression and additional archive formats. ZIP extraction is built in. |
+| Reminders | Install `libnotify-bin pulseaudio-utils` and use a systemd user session. A login hook restores scheduled reminders. |
 
-**Data safety** — Test transfers with disposable files first. Deleting an item on a phone can permanently remove it. Drive operations affect the connected account. Preferences live in `~/.config/dinuu/` and the local notebook database lives in `~/.local/share/dinuu/notebook/`. A source checkout and an installed copy under the same user share this state.
+## Notebook
+
+![Daily note, completed weekly goals and searchable archive in Dinuu Notebook](docs/screenshots/notebook.png)
+
+Open **Notebook** to capture daily progress, review weekly goals and schedule tasks. Notes live in SQLite on the current computer. To migrate them, close Notebook on both machines, back up the destination and privately transfer the notebook directory. Check alarms on the new computer.
+
+| Local data | Location |
+| --- | --- |
+| Installed app | `~/.local/share/dinuu/` |
+| Notebook | `~/.local/share/dinuu/notebook/` |
+| Preferences | `~/.config/dinuu/preferences.json` |
+| Desktop launcher | `~/.local/share/applications/local.dinuu.Files.desktop` |
+
+## Troubleshooting
+
+- **Missing Python module** — Repeat the dependency step and use Ubuntu's `/usr/bin/python3`. A virtual environment may hide the system GTK bindings.
+- **No app icon** — Run `~/.local/bin/dinuu` directly. Sign out and back in to refresh the desktop menu.
+- **Empty Drive** — Check **Files** in GNOME Online Accounts, renew any expired login and reopen Google Drive in Dinuu.
+- **Existing destination** — Review your installed copy and local edits before using the update command.
 
 ## Keyboard shortcuts
 
